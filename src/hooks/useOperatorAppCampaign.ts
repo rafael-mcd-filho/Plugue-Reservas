@@ -52,8 +52,8 @@ function writeCampaign(storageKey: string, campaign: CampaignState) {
   }
 }
 
-export function useOperatorAppCampaign(userId: string, eligible: boolean, visitKey: string) {
-  const storageKey = `${STORAGE_KEY}:${userId}`;
+export function useOperatorAppCampaign(accountKey: string, eligible: boolean, visitKey: string) {
+  const storageKey = `${STORAGE_KEY}:${accountKey}`;
   const lastExposure = useRef<Exposure | null>(null);
   const [exposure, setExposure] = useState<Exposure | null>(null);
 
@@ -64,7 +64,7 @@ export function useOperatorAppCampaign(userId: string, eligible: boolean, visitK
     setExposure(null);
 
     const now = Date.now();
-    if (!userId || !eligible || now < OPERATOR_APP_CAMPAIGN_START || now >= CAMPAIGN_END) return;
+    if (!accountKey || !eligible || now < OPERATOR_APP_CAMPAIGN_START || now >= CAMPAIGN_END) return;
 
     const campaign = readCampaign(storageKey);
     if (campaign.dismissed || campaign.reminderShown) return;
@@ -79,7 +79,7 @@ export function useOperatorAppCampaign(userId: string, eligible: boolean, visitK
     const nextExposure = { storageKey, visitKey };
     lastExposure.current = nextExposure;
     setExposure(nextExposure);
-  }, [eligible, storageKey, userId, visitKey]);
+  }, [accountKey, eligible, storageKey, visitKey]);
 
   useEffect(() => {
     if (!exposure) return;
@@ -96,7 +96,7 @@ export function useOperatorAppCampaign(userId: string, eligible: boolean, visitK
   }, [exposure, storageKey]);
 
   function dismiss() {
-    if (!userId) return;
+    if (!accountKey) return;
     writeCampaign(storageKey, { ...readCampaign(storageKey), dismissed: true });
     lastExposure.current = null;
     setExposure(null);

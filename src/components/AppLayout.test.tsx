@@ -4,9 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AppLayout from '@/components/AppLayout';
 import type { Notification } from '@/hooks/useSettings';
 import type { AppRole, CompanyPanelPermission } from '@/lib/companyPermissions';
+import type { ImpersonationSession } from '@/lib/impersonationSession';
 
 const mocks = vi.hoisted(() => ({
+  userId: 'user-1',
   roles: ['admin'] as AppRole[],
+  impersonationSession: null as ImpersonationSession | null,
   permissions: null as Set<CompanyPanelPermission> | null,
   features: {
     advanced_reports: true,
@@ -37,7 +40,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
-    user: { id: 'user-1' },
+    user: { id: mocks.userId },
     profile: { full_name: 'Pessoa de teste', email: 'person@example.test' },
     roles: mocks.roles,
     loading: false,
@@ -47,16 +50,17 @@ vi.mock('@/contexts/AuthContext', () => ({
 vi.mock('@/contexts/CompanySlugContext', () => ({ useMaybeCompanySlug: () => mocks.company }));
 vi.mock('@/hooks/useCompanyPermissions', () => ({
   useCompanyPermissions: () => ({
-    activeRoles: mocks.roles,
+    activeRoles: mocks.impersonationSession ? [mocks.impersonationSession.effectiveRole] : mocks.roles,
     hasPermission: (permission: CompanyPanelPermission) => mocks.permissions === null || mocks.permissions.has(permission),
     permissionsLoading: false,
   }),
 }));
 vi.mock('@/hooks/useImpersonation', () => ({
   useImpersonation: () => ({
-    isImpersonatingCompany: false,
-    effectiveRole: mocks.roles[0],
-    effectiveRoles: mocks.roles,
+    isImpersonatingCompany: !!mocks.impersonationSession,
+    impersonationSession: mocks.impersonationSession,
+    effectiveRole: mocks.impersonationSession?.effectiveRole ?? mocks.roles[0],
+    effectiveRoles: mocks.impersonationSession ? [mocks.impersonationSession.effectiveRole] : mocks.roles,
     auditMetadata: mocks.auditMetadata,
     stopImpersonation: vi.fn(),
   }),
@@ -189,7 +193,9 @@ describe('AppLayout: navegação administrativa da unidade', () => {
     } finally { vi.unstubAllEnvs(); }
   });
   beforeEach(() => {
+    mocks.userId = 'user-1';
     mocks.roles = ['admin'];
+    mocks.impersonationSession = null;
     mocks.permissions = null;
     mocks.features = {
       advanced_reports: true,
@@ -222,7 +228,25 @@ describe('AppLayout: navegação administrativa da unidade', () => {
     const storeUrl = 'https://play.google.com/store/apps/details?id=com.plugguest.operador';
     const android = 'Mozilla/5.0 (Linux; Android 13; Pixel 6) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36';
     const ios = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1';
+    const operatorId = 'operator-1';
     let userAgent: string;
+
+    function impersonateOperator(actorRole: 'superadmin' | 'support', actorUserId = mocks.userId) {
+      mocks.roles = [actorRole];
+      mocks.permissions = new Set(['checkins_view']);
+      mocks.impersonationSession = {
+        actorUserId,
+        companyId: 'company-1',
+        companyName: 'Casa de teste',
+        companySlug: 'casa',
+        effectiveRole: 'operator',
+        startedAt: new Date(Date.now()).toISOString(),
+        status: 'active',
+        userEmail: 'operator@example.test',
+        userId: operatorId,
+        userName: 'Operador de teste',
+      };
+    }
 
     beforeEach(() => {
       vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-04T12:00:00-03:00'));
@@ -245,6 +269,56 @@ describe('AppLayout: navegação administrativa da unidade', () => {
       expect(within(banner).getByRole('link')).toHaveAttribute('href', storeUrl);
       expect(screen.getByRole('complementary')).toContainElement(screen.getByRole('link', { name: downloadLinkName }));
       expect(screen.getByRole('link', { name: downloadLinkName })).toHaveAttribute('href', storeUrl);
+    });
+
+    it.each(['superadmin', 'support'] as const)(
+      'isola a dispensa da faixa ao impersonar um operador como %s no Android',
+      (actorRole) => {
+        impersonateOperator(actorRole);
+        renderLayout('/casa/admin/check-ins');
+
+        expect(screen.getByRole('region', { name: appName })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: downloadLinkName })).toHaveAttribute('href', storeUrl);
+        fireEvent.click(screen.getByRole('button', { name: 'Fechar aviso do app de operador' }));
+
+        cleanup();
+        renderLayout('/casa/admin/check-ins');
+        expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+        expect(screen.getByRole('link', { name: downloadLinkName })).toBeInTheDocument();
+
+        cleanup();
+        mocks.userId = operatorId;
+        mocks.roles = ['operator'];
+        mocks.impersonationSession = null;
+        renderLayout('/casa/admin/check-ins');
+        expect(screen.getByRole('region', { name: appName })).toBeInTheDocument();
+      },
+    );
+
+    it('oculta a faixa e o atalho do painel global de um superadmin no Android', () => {
+      mocks.roles = ['superadmin'];
+      mocks.company = null;
+      renderLayout('/dashboard');
+
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: downloadLinkName })).not.toBeInTheDocument();
+    });
+
+    it('oculta a faixa e o atalho quando a sessão de impersonação pertence a outro usuário', () => {
+      impersonateOperator('superadmin', 'other-actor');
+      renderLayout('/casa/admin/check-ins');
+
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: downloadLinkName })).not.toBeInTheDocument();
+    });
+
+    it('respeita as permissões do operador impersonado no Android', () => {
+      impersonateOperator('superadmin');
+      mocks.permissions = new Set(['dashboard_view']);
+      renderLayout();
+
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: downloadLinkName })).not.toBeInTheDocument();
     });
 
     it('oculta a faixa e o atalho no iOS', () => {

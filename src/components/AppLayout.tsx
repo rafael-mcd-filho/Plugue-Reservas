@@ -192,6 +192,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 
   const {
     isImpersonatingCompany,
+    impersonationSession,
     impersonatedSlug,
     effectiveRole,
     effectiveRoles,
@@ -241,8 +242,15 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   const companyAnnouncements = useCompanyAnnouncementNotifications(showCompanyAnnouncements ? companyId : '');
   const unreadCompanyAnnouncements = getUnreadCompanyAnnouncements(companyAnnouncements.data);
 
-  const showOperatorAppLink = !!userId && !!slug && !!companyId && rolesLoaded && !permissionsLoading
-    && !isImpersonatingCompany && !isSupportAccount && !roles.includes('superadmin')
+  const isPlatformAccount = isSupportAccount || roles.includes('superadmin');
+  const operatorAppImpersonation = isImpersonatingCompany && isPlatformAccount && impersonationSession
+    && impersonationSession.actorUserId === userId && impersonationSession.companyId === companyId
+    ? impersonationSession
+    : null;
+  const operatorAppAccountKey = operatorAppImpersonation
+    ? `impersonation:${operatorAppImpersonation.actorUserId}:${operatorAppImpersonation.companyId}:${operatorAppImpersonation.userId}`
+    : isPlatformAccount ? '' : userId ?? '';
+  const showOperatorAppLink = !!operatorAppAccountKey && !!slug && !!companyId && rolesLoaded && !permissionsLoading
     && (activeRoles.includes('admin') || activeRoles.includes('operator'))
     && (hasPermission('checkins_view') || hasPermission('waitlist_view'))
     && isAndroidBrowser();
@@ -257,7 +265,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   const priorityNoticesLoading = companyAnnouncements.isLoading || companyBillingWarningQuery.isLoading
     || (canViewCompanyBilling && (billingModuleQuery.isLoading || companyBillingSummaryQuery.isLoading));
   const operatorAppCampaign = useOperatorAppCampaign(
-    userId ?? '',
+    operatorAppAccountKey,
     showOperatorAppLink && !isPanelEntryRedirect && !hasPriorityNotice && !priorityNoticesLoading,
     panelPath,
   );
