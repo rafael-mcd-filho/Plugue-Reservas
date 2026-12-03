@@ -36,6 +36,7 @@ vi.mock('@/integrations/supabase/client', () => ({
 }));
 vi.mock('@/hooks/useSettings', () => ({
   useSystemBranding: () => ({ data: { system_name: 'Plug Guest' }, isLoading: false }),
+  useCompanyAnnouncementNotifications: () => ({ data: [], isLoading: false }),
 }));
 vi.mock('@/hooks/useCompanyFeatures', () => ({
   useCompanyFeatureFlags: () => ({ data: { features: { advanced_reports: true } }, isLoading: false }),

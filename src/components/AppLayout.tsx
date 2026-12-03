@@ -31,23 +31,28 @@ import {
   ScrollText,
   Settings,
   ShieldAlert,
+  Smartphone,
   User,
   Users,
   UtensilsCrossed,
 } from 'lucide-react';
 import { isCompanyNavGroupActive } from '@/lib/company-nav-groups';
+import { getUnreadCompanyAnnouncements } from '@/lib/company-announcements';
+import { getCompanyPanelEntryPath } from '@/lib/companyPanelEntry';
+import { isAndroidBrowser, OPERATOR_APP_PLAY_URL } from '@/lib/operator-app';
 import { SERVICE_TODAY_PERMISSION_SETS } from '@/lib/service-today';
 import { cn } from '@/lib/utils';
 import { buildWhatsAppMessageUrl } from '@/lib/whatsapp-links';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { useMaybeCompanySlug } from '@/contexts/CompanySlugContext';
-import { useSystemBranding } from '@/hooks/useSettings';
+import { useCompanyAnnouncementNotifications, useSystemBranding } from '@/hooks/useSettings';
 import { useFaviconOverride } from '@/lib/publicCompanyIcons';
 import WhatsAppStatusAlert from '@/components/WhatsAppStatusAlert';
 import CompanyNotificationsPopover from '@/components/CompanyNotificationsPopover';
 import CompanyGlobalSearch from '@/components/CompanyGlobalSearch';
 import NotificationBanner from '@/components/NotificationBanner';
+import OperatorAppInstallBanner from '@/components/OperatorAppInstallBanner';
 import { reportAccessAuditFailure, trackAccessAudit } from '@/lib/accessAudit';
 import { useCompanyPermissions } from '@/hooks/useCompanyPermissions';
 import { useImpersonation } from '@/hooks/useImpersonation';
@@ -64,6 +69,8 @@ import {
   usePlatformBillingModuleStatus,
 } from '@/hooks/usePlatformBilling';
 import { usePendingWithdrawalCount } from '@/hooks/useAdminSettlements';
+import { useOperatorAppCampaign } from '@/hooks/useOperatorAppCampaign';
+import { useOverdueBillingBannerDismissal } from '@/hooks/useOverdueBillingBannerDismissal';
 import OverdueBillingBanner from '@/components/billing/OverdueBillingBanner';
 import OverdueBillingDialog from '@/components/billing/OverdueBillingDialog';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -169,7 +176,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   const [operationsNavOpen, setOperationsNavOpen] = useState(() => isCompanyNavGroupActive(location.pathname, 'operations'));
   const [companyNavOpen, setCompanyNavOpen] = useState(() => isCompanyNavGroupActive(location.pathname, 'company'));
   const [communicationNavOpen, setCommunicationNavOpen] = useState(() => isCompanyNavGroupActive(location.pathname, 'communication'));
-  const [overdueBillingDialogOpen, setOverdueBillingDialogOpen] = useState(false);
+  const [overdueBillingPopup, setOverdueBillingPopup] = useState<{ key: string; open: boolean } | null>(null);
   const [desktopSidebarPinned, setDesktopSidebarPinned] = useState(() => {
     if (typeof window === 'undefined') return false;
     return window.localStorage.getItem(DESKTOP_SIDEBAR_PINNED_STORAGE_KEY) === 'true';
@@ -194,18 +201,19 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 
   const { activeRoles, hasPermission, permissionsLoading } = useCompanyPermissions();
   const rolesLoaded = !loading && activeRoles.length > 0;
+  const companyId = companyContext?.companyId;
   const canViewCompanyBilling = !!slug && (activeRoles.includes('admin') || activeRoles.includes('superadmin'));
-  const canReadCompanyBillingWarning = !!companyContext?.companyId
+  const canReadCompanyBillingWarning = !!companyId
     && rolesLoaded
     && activeRoles.some((role) => (
       role === 'admin' || role === 'operator' || role === 'superadmin'
     ));
   const billingModuleQuery = usePlatformBillingModuleStatus({ enabled: canViewCompanyBilling });
   const companyBillingWarningQuery = useCompanyBillingOverdueWarning(
-    companyContext?.companyId,
+    companyId,
     { enabled: canReadCompanyBillingWarning },
   );
-  const companyBillingSummaryQuery = useCompanyBillingSummary(companyContext?.companyId, {
+  const companyBillingSummaryQuery = useCompanyBillingSummary(companyId, {
     enabled: canViewCompanyBilling,
   });
   const pendingWithdrawalQuery = usePendingWithdrawalCount({
@@ -213,6 +221,46 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   });
   const pendingWithdrawalCount = pendingWithdrawalQuery.data ?? 0;
   const companyBillingSummary = companyBillingSummaryQuery.data;
+  const overdueBillingPopupKey = companyId
+    && canViewCompanyBilling
+    && billingModuleQuery.data?.enabled
+    && companyBillingSummary?.companyBillingEnabled
+    && companyBillingSummary.showOverduePopup
+    ? `platform-billing:overdue-popup:${companyId}:${getFortalezaDateKey()}`
+    : null;
+  const overdueBillingPopupPending = !!overdueBillingPopupKey && overdueBillingPopup?.key !== overdueBillingPopupKey;
+  const overdueBillingDialogOpen = !!overdueBillingPopupKey
+    && overdueBillingPopup?.key === overdueBillingPopupKey
+    && overdueBillingPopup.open;
+  const { dismissed: overdueWarningDismissed, dismiss: dismissOverdueWarning } = useOverdueBillingBannerDismissal(companyId);
+  const showOverdueBillingBanner = companyBillingWarningQuery.data?.showOverdueWarning === true
+    && !overdueBillingDialogOpen && !overdueWarningDismissed;
+
+  const showCompanyAnnouncements = !!companyId && !activeRoles.includes('superadmin') && !overdueBillingDialogOpen
+    && (activeRoles.includes('admin') || activeRoles.includes('operator'));
+  const companyAnnouncements = useCompanyAnnouncementNotifications(showCompanyAnnouncements ? companyId : '');
+  const unreadCompanyAnnouncements = getUnreadCompanyAnnouncements(companyAnnouncements.data);
+
+  const showOperatorAppLink = !!userId && !!slug && !!companyId && rolesLoaded && !permissionsLoading
+    && !isImpersonatingCompany && !isSupportAccount && !roles.includes('superadmin')
+    && (activeRoles.includes('admin') || activeRoles.includes('operator'))
+    && (hasPermission('checkins_view') || hasPermission('waitlist_view'))
+    && isAndroidBrowser();
+  const panelPath = location.pathname.replace(/\/$/, '');
+  const isPanelEntryRedirect = !!slug && (
+    (panelPath === `/${slug}/admin` && getCompanyPanelEntryPath(slug, hasPermission, activeRoles) !== panelPath)
+    || panelPath === `/${slug}/admin/fila`
+    || panelPath === `/${slug}/admin/configuracoes`
+  );
+  const hasPriorityNotice = overdueBillingPopupPending || overdueBillingDialogOpen || showOverdueBillingBanner
+    || unreadCompanyAnnouncements.length > 0;
+  const priorityNoticesLoading = companyAnnouncements.isLoading || companyBillingWarningQuery.isLoading
+    || (canViewCompanyBilling && (billingModuleQuery.isLoading || companyBillingSummaryQuery.isLoading));
+  const operatorAppCampaign = useOperatorAppCampaign(
+    userId ?? '',
+    showOperatorAppLink && !isPanelEntryRedirect && !hasPriorityNotice && !priorityNoticesLoading,
+    panelPath,
+  );
   const sidebarContextLabel = slug ? 'Painel da unidade' : 'Painel global';
   const companyName = companyContext?.companyName || slug || 'Unidade';
   const hasCompanyPermission = (permission?: CompanyPanelPermission) => !permission || hasPermission(permission);
@@ -674,34 +722,24 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const companyId = companyContext?.companyId;
-    if (
-      !canViewCompanyBilling
-      || !billingModuleQuery.data?.enabled
-      || !companyBillingSummary?.companyBillingEnabled
-      || !companyId
-      || !companyBillingSummary?.showOverduePopup
-    ) {
-      setOverdueBillingDialogOpen(false);
-      return;
-    }
+    if (!overdueBillingPopupKey) return;
 
-    const storageKey = `platform-billing:overdue-popup:${companyId}:${getFortalezaDateKey()}`;
+    let open = true;
     try {
-      if (window.sessionStorage.getItem(storageKey)) return;
-      window.sessionStorage.setItem(storageKey, 'shown');
+      open = !window.sessionStorage.getItem(overdueBillingPopupKey);
+      if (open) window.sessionStorage.setItem(overdueBillingPopupKey, 'shown');
     } catch {
       // If session storage is unavailable, showing once per current mount is the safest fallback.
     }
 
-    setOverdueBillingDialogOpen(true);
-  }, [
-    billingModuleQuery.data?.enabled,
-    canViewCompanyBilling,
-    companyBillingSummary?.companyBillingEnabled,
-    companyBillingSummary?.showOverduePopup,
-    companyContext?.companyId,
-  ]);
+    setOverdueBillingPopup((current) => (
+      current?.key === overdueBillingPopupKey ? current : { key: overdueBillingPopupKey, open }
+    ));
+  }, [overdueBillingPopupKey]);
+
+  const setOverdueBillingDialogOpen = (open: boolean) => {
+    setOverdueBillingPopup((current) => current ? { ...current, open } : current);
+  };
 
   const handleSignOut = async () => {
     await stopImpersonation();
@@ -1048,6 +1086,27 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                 </Link>
               </Button>}
 
+                {showOperatorAppLink && (
+                  <Button
+                    asChild
+                    variant="ghost"
+                    className="mt-2 min-h-11 w-full justify-start gap-2 rounded-md text-sidebar-foreground/75 hover:bg-sidebar-border hover:text-sidebar-foreground"
+                  >
+                    <a
+                      href={OPERATOR_APP_PLAY_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        operatorAppCampaign.dismiss();
+                        setMobileOpen(false);
+                      }}
+                    >
+                      <Smartphone aria-hidden="true" className="h-4 w-4 shrink-0" />
+                      Baixar app de operador
+                    </a>
+                  </Button>
+                )}
+
               <Button
                 asChild
                 variant="ghost"
@@ -1152,8 +1211,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 
         {/* Um aviso por vez: a faixa da fatura não aparece junto com o popup da mesma fatura. */}
         <OverdueBillingBanner
-          show={companyBillingWarningQuery.data?.showOverdueWarning === true && !overdueBillingDialogOpen}
-          dismissKey={companyContext?.companyId}
+          show={showOverdueBillingBanner}
+          onDismiss={companyId ? dismissOverdueWarning : undefined}
           invoicesPath={canViewCompanyBilling
             && companyBillingSummary?.companyBillingEnabled
             && slug
@@ -1163,11 +1222,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 
 
         {/* Notificações do superadmin — só para admin/operator com empresa ativa, e nunca por cima do popup da fatura */}
-        {companyContext?.companyId && !activeRoles.includes('superadmin') && !overdueBillingDialogOpen && (
-          activeRoles.includes('admin') || activeRoles.includes('operator')
-        ) && <NotificationBanner companyId={companyContext.companyId} />}
+        {showCompanyAnnouncements && <NotificationBanner companyId={companyId} unread={unreadCompanyAnnouncements} />}
 
         <main className={cn('min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto bg-background px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] lg:px-5 lg:py-4 animate-fade-in', slug && location.pathname === `/${slug}/admin/servico` && '[scrollbar-gutter:stable]')}>
+          {operatorAppCampaign.visible && <OperatorAppInstallBanner onDismiss={operatorAppCampaign.dismiss} />}
           {children}
         </main>
       </div>

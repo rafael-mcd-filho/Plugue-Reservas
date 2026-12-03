@@ -1,21 +1,26 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Notification } from '@/hooks/useSettings';
+import { getUnreadCompanyAnnouncements } from '@/lib/company-announcements';
 import NotificationBanner from './NotificationBanner';
 import CompanyNotificationsPopover from './CompanyNotificationsPopover';
 
-const mock = vi.hoisted(() => ({ notifications: [] as Array<Record<string, unknown>>, markRead: vi.fn() }));
+const mock = vi.hoisted(() => ({ notifications: [] as Notification[], markRead: vi.fn() }));
 vi.mock('@/hooks/useSettings', () => ({
   useCompanyNotifications: () => ({ data: mock.notifications, isLoading: false }),
-  useCompanyAnnouncementNotifications: () => ({ data: mock.notifications, isLoading: false }),
   useMarkNotificationsRead: () => ({ mutate: mock.markRead, isPending: false }),
 }));
 vi.mock('@/contexts/CompanySlugContext', () => ({ useCompanySlug: () => ({ companyId: 'company-a' }) }));
 
-function notice(id: string, type: string, overrides: Record<string, unknown> = {}) {
+function notice(id: string, type: string, overrides: Partial<Notification> = {}): Notification {
   return {
     id, type, title: id, message: `<p>Mensagem ${id}</p>`, company_id: 'company-a',
-    is_read: false, image_url: null, created_at: '2026-11-22T15:00:00Z', ...overrides,
+    is_read: false, read_at: null, created_by: null, image_url: null, created_at: '2026-11-22T15:00:00Z', ...overrides,
   };
+}
+
+function renderAnnouncementBanner() {
+  return render(<NotificationBanner companyId="company-a" unread={getUnreadCompanyAnnouncements(mock.notifications)} />);
 }
 
 beforeEach(() => {
@@ -27,7 +32,7 @@ afterEach(cleanup);
 describe('operational reservation changes and company announcements', () => {
   it('does not open a blocking banner or mark an operational change as read', () => {
     mock.notifications = [notice('Reserva remarcada', 'reservation_change')];
-    const { container } = render(<NotificationBanner companyId="company-a" />);
+    const { container } = renderAnnouncementBanner();
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByText('Reserva remarcada')).not.toBeInTheDocument();
     expect(mock.markRead).not.toHaveBeenCalled();
@@ -41,7 +46,7 @@ describe('operational reservation changes and company announcements', () => {
       notice('Novidades do painel', 'info'),
       notice('Aviso já lido', 'success', { is_read: true }),
     ];
-    render(<NotificationBanner companyId="company-a" />);
+    renderAnnouncementBanner();
     expect(screen.getByText('Manutenção programada')).toBeInTheDocument();
     expect(screen.getByText('1/2')).toBeInTheDocument();
     expect(screen.queryByText('Remarcação recente')).not.toBeInTheDocument();
@@ -53,7 +58,7 @@ describe('operational reservation changes and company announcements', () => {
 
   it('excludes only reservation_change and preserves the existing fallback for another notification type', () => {
     mock.notifications = [notice('Reserva remarcada', 'reservation_change'), notice('Aviso especial', 'custom_type')];
-    render(<NotificationBanner companyId="company-a" />);
+    renderAnnouncementBanner();
     expect(screen.getByText('Aviso especial')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Marcar como lido' }));
     expect(mock.markRead).toHaveBeenCalledWith({ companyId: 'company-a', ids: ['Aviso especial'] });

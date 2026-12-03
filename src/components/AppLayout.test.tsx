@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AppLayout from '@/components/AppLayout';
+import type { Notification } from '@/hooks/useSettings';
 import type { AppRole, CompanyPanelPermission } from '@/lib/companyPermissions';
 
 const mocks = vi.hoisted(() => ({
@@ -27,6 +28,8 @@ const mocks = vi.hoisted(() => ({
     showOverduePopup: false,
   },
   showOverdueWarning: false,
+  announcements: [] as Notification[],
+  announcementsLoading: false,
   auditMetadata: {},
   trackAccessAudit: vi.fn(async () => undefined),
   pendingWithdrawals: 0,
@@ -60,6 +63,10 @@ vi.mock('@/hooks/useImpersonation', () => ({
 }));
 vi.mock('@/hooks/useSettings', () => ({
   useSystemBranding: () => ({ data: { system_name: 'Plug Guest' }, isLoading: false }),
+  useCompanyAnnouncementNotifications: () => ({
+    data: mocks.announcementsLoading ? undefined : mocks.announcements,
+    isLoading: mocks.announcementsLoading,
+  }),
 }));
 vi.mock('@/hooks/useCompanyFeatures', () => ({
   useCompanyFeatureFlags: () => ({ data: { features: mocks.features }, isLoading: false }),
@@ -110,15 +117,19 @@ function PageProbe() {
   </>;
 }
 
-function renderLayout(path = '/casa/admin') {
-  render(
+function layoutElement(path = '/casa/admin') {
+  return (
     <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <Routes>
         <Route path="/:slug/admin/*" element={<AppLayout><PageProbe /></AppLayout>} />
         <Route path="/*" element={<AppLayout><PageProbe /></AppLayout>} />
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+}
+
+function renderLayout(path = '/casa/admin') {
+  render(layoutElement(path));
   return within(screen.getByRole('navigation'));
 }
 
@@ -196,12 +207,132 @@ describe('AppLayout: navegação administrativa da unidade', () => {
       showOverduePopup: false,
     };
     mocks.showOverdueWarning = false;
+    mocks.announcements = [];
+    mocks.announcementsLoading = false;
     mocks.trackAccessAudit.mockClear();
     Object.defineProperty(window, 'localStorage', { configurable: true, value: memoryStorage() });
     Object.defineProperty(window, 'sessionStorage', { configurable: true, value: memoryStorage() });
   });
 
   afterEach(cleanup);
+
+  describe('aviso do app de operador', () => {
+    const appName = 'Plug Guest Operador';
+    const downloadLinkName = 'Baixar app de operador';
+    const storeUrl = 'https://play.google.com/store/apps/details?id=com.plugguest.operador';
+    const android = 'Mozilla/5.0 (Linux; Android 13; Pixel 6) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36';
+    const ios = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1';
+    let userAgent: string;
+
+    beforeEach(() => {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-04T12:00:00-03:00'));
+      userAgent = android;
+      vi.spyOn(window.navigator, 'userAgent', 'get').mockImplementation(() => userAgent);
+      vi.stubGlobal('innerWidth', 390);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it('exibe a faixa no conteúdo e mantém o atalho no menu de um operador Android', () => {
+      mocks.roles = ['operator'];
+      mocks.permissions = new Set(['checkins_view']);
+      renderLayout('/casa/admin/check-ins');
+
+      const banner = within(screen.getByRole('main')).getByRole('region', { name: appName });
+      expect(within(banner).getByRole('link')).toHaveAttribute('href', storeUrl);
+      expect(screen.getByRole('complementary')).toContainElement(screen.getByRole('link', { name: downloadLinkName }));
+      expect(screen.getByRole('link', { name: downloadLinkName })).toHaveAttribute('href', storeUrl);
+    });
+
+    it('oculta a faixa e o atalho no iOS', () => {
+      userAgent = ios;
+      renderLayout();
+
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: downloadLinkName })).not.toBeInTheDocument();
+    });
+
+    it('oculta a faixa e o atalho de um operador sem acesso a check-ins ou fila', () => {
+      mocks.roles = ['operator'];
+      mocks.permissions = new Set(['dashboard_view']);
+      renderLayout();
+
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: downloadLinkName })).not.toBeInTheDocument();
+    });
+
+    it('preserva a primeira exibição para o destino após o redirecionamento da entrada', () => {
+      mocks.roles = ['operator'];
+      mocks.permissions = new Set(['checkins_view']);
+      renderLayout();
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+
+      cleanup();
+      renderLayout('/casa/admin/check-ins');
+      expect(screen.getByRole('region', { name: appName })).toBeInTheDocument();
+    });
+
+    it('dispensa a faixa quando o usuário abre o Google Play', () => {
+      renderLayout();
+      const badge = screen.getByRole('link', { name: 'Disponível no Google Play' });
+      expect(badge).toHaveAttribute('target', '_blank');
+      fireEvent.click(badge);
+
+      cleanup();
+      renderLayout();
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: downloadLinkName })).toBeInTheDocument();
+    });
+
+    it('espera o carregamento e a leitura de anúncios prioritários', () => {
+      mocks.announcementsLoading = true;
+      const { rerender } = render(layoutElement());
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+
+      mocks.announcementsLoading = false;
+      const announcement: Notification = {
+        id: 'notice-1', company_id: 'company-1', title: 'Manutenção programada', message: 'Aviso da equipe',
+        image_url: null, type: 'warning', is_read: false, read_at: null, created_by: null, created_at: '2026-12-04T15:00:00Z',
+      };
+      mocks.announcements = [announcement];
+      rerender(layoutElement());
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+
+      mocks.announcements = [{ ...announcement, is_read: true }];
+      rerender(layoutElement());
+      expect(screen.getByRole('region', { name: appName })).toBeInTheDocument();
+    });
+
+    it('espera o aviso e o popup de cobrança sem remover o atalho', () => {
+      mocks.billing.showOverduePopup = true;
+      mocks.showOverdueWarning = true;
+      renderLayout('/casa/admin/financeiro');
+
+      expect(screen.getByRole('dialog', { name: 'Pagamento em atraso' })).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Abrir faturas da assinatura' }));
+      expect(screen.getByText(/Há faturas vencidas há 3 dias ou mais/)).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: downloadLinkName })).toBeInTheDocument();
+    });
+
+    it('dispensa a faixa pelo X e mantém o atalho após recarregar', () => {
+      renderLayout();
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar aviso do app de operador' }));
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: downloadLinkName })).toBeInTheDocument();
+
+      cleanup();
+      vi.mocked(Date.now).mockReturnValue(Date.parse('2026-12-12T12:00:00-03:00'));
+      renderLayout();
+      expect(screen.queryByRole('region', { name: appName })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: downloadLinkName })).toBeInTheDocument();
+    });
+  });
 
   it('oferece a busca no cabeçalho com o contexto da unidade e a omite no painel global', () => {
     renderLayout();

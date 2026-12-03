@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { CheckCheck, ChevronLeft, ChevronRight, Info, AlertTriangle, CheckCircle2, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useCompanyAnnouncementNotifications, useMarkNotificationsRead } from '@/hooks/useSettings';
+import { useMarkNotificationsRead, type Notification } from '@/hooks/useSettings';
 
 interface NotificationBannerProps {
   companyId: string;
+  unread: Notification[];
 }
 
 const TYPE_CONFIG = {
@@ -14,12 +15,10 @@ const TYPE_CONFIG = {
   error:   { icon: AlertCircle,    headerClass: 'bg-red-50 border-red-200 dark:bg-red-950/40 dark:border-red-800',         iconClass: 'text-red-500' },
 } as const;
 
-export default function NotificationBanner({ companyId }: NotificationBannerProps) {
-  const { data: notifications = [] } = useCompanyAnnouncementNotifications(companyId, 20);
+export default function NotificationBanner({ companyId, unread }: NotificationBannerProps) {
   const markRead = useMarkNotificationsRead();
   const [index, setIndex] = useState(0);
 
-  const unread = notifications.filter((n) => !n.is_read && n.type !== 'reservation_change');
   if (unread.length === 0) return null;
 
   const current = unread[Math.min(index, unread.length - 1)];

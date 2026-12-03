@@ -1,46 +1,18 @@
-import { useState } from 'react';
 import { AlertTriangle, ArrowRight, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 interface OverdueBillingBannerProps {
   show: boolean;
   invoicesPath?: string;
-  /** Empresa do aviso: dispensar vale só para ela e só até a sessão do navegador acabar. */
-  dismissKey?: string;
-}
-
-const dismissStorageKey = (key: string) => `platform-billing:overdue-banner-dismissed:${key}`;
-
-function readDismissed(key?: string) {
-  if (!key) return false;
-  try {
-    return window.sessionStorage.getItem(dismissStorageKey(key)) === '1';
-  } catch {
-    return false;
-  }
+  onDismiss?: () => void;
 }
 
 export default function OverdueBillingBanner({
   show,
   invoicesPath,
-  dismissKey,
+  onDismiss,
 }: OverdueBillingBannerProps) {
-  const [dismissedKey, setDismissedKey] = useState<string | null>(() => (
-    dismissKey && readDismissed(dismissKey) ? dismissKey : null
-  ));
-  const dismissed = !!dismissKey && (dismissedKey === dismissKey || readDismissed(dismissKey));
-
-  if (!show || dismissed) return null;
-
-  const handleDismiss = () => {
-    if (!dismissKey) return;
-    try {
-      window.sessionStorage.setItem(dismissStorageKey(dismissKey), '1');
-    } catch {
-      // Sem armazenamento da sessão, o aviso some só até a próxima montagem.
-    }
-    setDismissedKey(dismissKey);
-  };
+  if (!show) return null;
 
   return (
     <section
@@ -69,10 +41,10 @@ export default function OverdueBillingBanner({
           </Link>
         )}
 
-        {dismissKey && (
+        {onDismiss && (
           <button
             type="button"
-            onClick={handleDismiss}
+            onClick={onDismiss}
             aria-label="Dispensar o aviso até fechar o navegador"
             title="Dispensar até fechar o navegador"
             className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-destructive/80 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
