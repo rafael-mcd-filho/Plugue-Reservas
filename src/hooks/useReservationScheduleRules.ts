@@ -20,6 +20,7 @@ export interface ReservationScheduleRuleSlot {
   block_id: string;
   time: string;
   is_full?: boolean;
+  online_quota_percent?: number | null;
   allow_section_selection?: boolean;
   reservation_schedule_rule_slot_sections?: ReservationScheduleSlotSection[];
   sort_order: number;
@@ -83,12 +84,14 @@ export interface ReservationScheduleRuleDraft {
   priority: number;
   publish_at: string | null;
   blocks: Array<{
+    id?: string;
     name: string;
     weekdays: number[] | null;
     availability_mode: ReservationAvailabilityMode;
     slots: Array<{
       time: string;
       is_full: boolean;
+      online_quota_percent?: number | null;
       allow_section_selection?: boolean;
       sections?: ReservationScheduleSlotSection[];
       duration_minutes: number | null;
@@ -231,6 +234,7 @@ export function useSaveReservationScheduleRule() {
         _priority: draft.priority,
         _publish_at: draft.publish_at,
         _blocks: draft.blocks.map((block) => ({
+          ...(block.id ? { id: block.id } : {}),
           name: block.name.trim(),
           weekdays: block.weekdays,
           availability_mode: block.availability_mode,

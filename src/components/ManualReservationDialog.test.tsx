@@ -27,11 +27,14 @@ vi.mock('sonner', () => ({
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-function renderDialog(preset: ManualReservationPreset | null) {
+function renderDialog(preset: ManualReservationPreset | null, onlineQuotaEnabled = false) {
   const onCreated = vi.fn();
   const onOpenChange = vi.fn();
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+  });
+  queryClient.setQueryData(['company-feature-flags', 'company-1'], {
+    features: { reservation_online_quota: onlineQuotaEnabled },
   });
 
   render(
@@ -90,6 +93,19 @@ describe('ManualReservationDialog', () => {
       _guest_phone: '+5511999998888',
     }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(supabaseMocks.rpc).not.toHaveBeenCalledWith('get_panel_reservation_online_quota_remaining', expect.anything());
+  });
+
+  it('avisa que o grupo ultrapassa a cota online e permite salvar manualmente', async () => {
+    supabaseMocks.rpc.mockImplementation(async (name) => ({
+      data: name === 'get_panel_reservation_online_quota_remaining' ? 2 : { id: 'reservation-1' },
+      error: null,
+    }));
+    const { onCreated } = renderDialog({ date: '2026-09-26', time: '21:00', partySize: 3 }, true);
+    expect(await screen.findByText(/Esta reserva ultrapassa a cota online/)).toBeInTheDocument();
+    fillGuest();
+    fireEvent.click(screen.getByRole('button', { name: 'Criar reserva' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: 'reservation-1' }));
   });
 
   it('mantém data e horário editáveis sem mesa definida', async () => {

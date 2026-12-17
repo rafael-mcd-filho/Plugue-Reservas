@@ -1856,7 +1856,13 @@ function CompanySettingsSectionPage({ section }: { section: CompanySettingsSecti
 
       {section === 'disponibilidade' && (
         <div className="space-y-4">
-          {companyId && <ReservationScheduleRulesCard companyId={companyId} />}
+          {companyId && (
+            <ReservationScheduleRulesCard
+              companyId={companyId}
+              onlineQuotaEnabled={featureFlags?.features.reservation_online_quota === true}
+              globalCapacity={maxGuestsPerSlot}
+            />
+          )}
         </div>
       )}
 

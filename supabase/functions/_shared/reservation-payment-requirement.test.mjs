@@ -45,6 +45,7 @@ function harness(options = {}) {
       if (name === 'company_feature_enabled') return { data: state.feature, error: null };
       if (name === 'get_public_reservation_section_options') return { data: state.sectionOptions, error: null };
       assert.equal(name, 'create_public_reservation');
+      if (state.reservationError) return { data: null, error: state.reservationError };
       writes.push({ table: 'reservations', operation: 'rpc', status: args._status });
       return { data: { ...reservation, ...args._reservation, ...state.createdReservation }, error: null };
     },
@@ -189,6 +190,25 @@ test('selected environment freezes authoritative prices and name, ignoring brows
   premiumOption.public_name = 'Changed after creation';
   assert.equal(payment.rule_snapshot.selected_section_name, 'Sacada Premium');
   premiumOption.public_name = 'Sacada Premium';
+});
+
+test('quota conflicts return the public sold-out message before reserving or charging', async () => {
+  const reservationError = { code: 'PRQ01', message: 'Cota alcançada' };
+  for (const config of [
+    { feature: false, reservationError },
+    { reservationError },
+    { rule: premiumRule, sectionOptions: { online_quota_reached: true } },
+  ]) {
+    const context = harness(config);
+    const response = await context.request({
+      company_id: companyId,
+      complete_without_payment: true,
+      reservation: config.sectionOptions ? { ...reservation, selected_section_id: premiumOption.section_id } : reservation,
+    });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: 'Este horário está lotado. Escolha outro horário.' });
+    assert.deepEqual(context.writes, []);
+  }
 });
 
 test('fixed-per-reservation section prices are charged once and summary preserves contracted environment', async () => {

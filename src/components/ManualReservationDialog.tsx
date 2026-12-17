@@ -1,6 +1,6 @@
 import { normalizePhoneE164, isValidPhone } from '@/lib/phone';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { CheckCircle2, Loader2, Table2 } from 'lucide-react';
@@ -12,6 +12,7 @@ import { PhoneInput } from '@/components/ui/phone-input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useCrmLeadPrefill } from '@/hooks/useCrmLeadPrefill';
+import { useCompanyFeatureFlags } from '@/hooks/useCompanyFeatures';
 import { supabase } from '@/integrations/supabase/client';
 import { MANUAL_RESERVATION_MAX_PARTY_SIZE } from '@/lib/calendar-slot-availability';
 import {
@@ -149,6 +150,24 @@ export default function ManualReservationDialog({
   } = useCrmLeadPrefill(companyId, manualReservationPhoneDigits, open);
   const showManualReservationLeadLookup = open
     && isValidPhone(manualReservationForm.guest_phone);
+  // The panel layout already loads the company's flags.
+  const { data: companyFlags } = useCompanyFeatureFlags(companyId ?? undefined, { enabled: false });
+  const onlineQuotaEnabled = companyFlags?.features.reservation_online_quota === true;
+  const { date, time, party_size } = manualReservationForm;
+  const quota = useQuery({
+    queryKey: ['panel-reservation-online-quota', companyId, date, time],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc('get_panel_reservation_online_quota_remaining', {
+        _company_id: companyId,
+        _date: date,
+        _time: time,
+      });
+      if (error) throw error;
+      return data;
+    },
+    enabled: onlineQuotaEnabled && open && !!companyId && !!date && !!time,
+    retry: false,
+  });
 
   useEffect(() => {
     const appliedPrefill = appliedLeadPrefillRef.current;
@@ -454,6 +473,11 @@ export default function ManualReservationDialog({
               ) : preset?.remainingCapacity != null && (
                 <p className="text-xs text-muted-foreground">
                   {preset.remainingCapacity === 1 ? 'Resta 1 vaga' : `Restam ${preset.remainingCapacity} vagas`} neste horário.
+                </p>
+              )}
+              {onlineQuotaEnabled && quota.data != null && Number(party_size) > quota.data && (
+                <p className="text-xs font-medium text-amber-800" role="status">
+                  Esta reserva ultrapassa a cota online. Você pode concluir a reserva manualmente.
                 </p>
               )}
             </div>

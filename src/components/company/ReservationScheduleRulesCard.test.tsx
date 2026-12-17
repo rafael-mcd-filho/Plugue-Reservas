@@ -150,6 +150,36 @@ describe('ReservationScheduleRulesCard', () => {
     })] }));
   });
 
+  it('salva a cota por horário com prévia calculada a partir da capacidade global', async () => {
+    hooks.rules = [makeSlottedRule()];
+    render(<ReservationScheduleRulesCard companyId={COMPANY_ID} onlineQuotaEnabled globalCapacity={103} />);
+    fireEvent.click(screen.getByLabelText('Editar Noite'));
+    fireEvent.change(screen.getByLabelText('Cota online (%) às 19:00'), { target: { value: '40' } });
+    expect(screen.getByText('41 lugares')).toBeInTheDocument();
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Salvar regra' })));
+    expect(hooks.save).toHaveBeenCalledWith(expect.objectContaining({
+      blocks: [expect.objectContaining({
+        slots: [
+          expect.objectContaining({ time: '18:00', online_quota_percent: null }),
+          expect.objectContaining({ time: '19:00', online_quota_percent: 40 }),
+        ],
+      })],
+    }));
+  });
+
+  it('oculta a cota e omite o campo do salvamento com o recurso desligado', async () => {
+    const rule = makeSlottedRule();
+    rule.reservation_schedule_rule_blocks[0].reservation_schedule_rule_slots[1].online_quota_percent = 40;
+    hooks.rules = [rule];
+    render(<ReservationScheduleRulesCard companyId={COMPANY_ID} />);
+    fireEvent.click(screen.getByLabelText('Editar Noite'));
+    expect(screen.queryByLabelText('Cota online (%) às 19:00')).not.toBeInTheDocument();
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Salvar regra' })));
+    expect(hooks.save.mock.calls[0][0].blocks[0].slots[1]).not.toHaveProperty('online_quota_percent');
+  });
+
   it('exige capacidade própria dos ambientes no modo por capacidade', async () => {
     hooks.rules = [makeSlottedRule('capacity')];
     render(<ReservationScheduleRulesCard companyId={COMPANY_ID} />);

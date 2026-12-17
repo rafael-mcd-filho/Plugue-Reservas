@@ -514,11 +514,13 @@ describe('ReservationModal', () => {
   });
 
   it.each([
-    { mode: 'tables', legacy: false },
-    { mode: 'capacity', legacy: false },
-    { mode: 'tables', legacy: true },
-    { mode: 'capacity', legacy: true },
-  ])('mantem o horario marcado como lotado visivel e bloqueado em $mode (fallback: $legacy)', async ({ mode, legacy }) => {
+    { mode: 'tables', legacy: false, reason: 'manually_full' },
+    { mode: 'capacity', legacy: false, reason: 'manually_full' },
+    { mode: 'tables', legacy: true, reason: 'manually_full' },
+    { mode: 'capacity', legacy: true, reason: 'manually_full' },
+    { mode: 'tables', legacy: false, reason: 'online_quota' },
+    { mode: 'capacity', legacy: true, reason: 'online_quota' },
+  ])('mostra Lotado por $reason em $mode (fallback: $legacy)', async ({ mode, legacy, reason }) => {
     const defaultRpcImplementation = supabaseMocks.rpc.getMockImplementation()!;
     supabaseMocks.rpc.mockImplementation(async (name: string, ...args: unknown[]) => {
       if (legacy && name === 'get_public_reservation_booking_context') {
@@ -557,8 +559,8 @@ describe('ReservationModal', () => {
             ...openSlot,
             time_slot: '18:00:00',
             available: false,
-            unavailable_reason: 'manually_full',
-            available_tables: 0,
+            unavailable_reason: reason,
+            available_tables: reason === 'online_quota' ? 10 : 0,
             recommended_table_id: null,
           },
           { ...openSlot, time_slot: '19:00:00' },

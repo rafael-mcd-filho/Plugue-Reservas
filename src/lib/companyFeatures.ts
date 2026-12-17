@@ -6,6 +6,7 @@ export type CompanyFeatureKey =
   | 'active_communication'
   | 'flow_protection'
   | 'reservation_prepayment'
+  | 'reservation_online_quota'
   | 'nps_surveys';
 
 export interface CompanyFeatureDefinition {
@@ -59,6 +60,12 @@ export const COMPANY_FEATURE_DEFINITIONS: CompanyFeatureDefinition[] = [
     description: 'Habilita regras de sinal por Pix e cartão via Asaas antes de confirmar reservas.',
   },
   {
+    key: 'reservation_online_quota',
+    label: 'Cota online de reservas',
+    shortLabel: 'Cota online',
+    description: 'Permite configurar o percentual de lugares reserváveis online por horário.',
+  },
+  {
     key: 'nps_surveys',
     label: 'Avaliações pós-visita',
     shortLabel: 'Avaliações',
@@ -74,6 +81,7 @@ const PLAN_DEFAULTS: Record<CompanyPlanTier, Record<CompanyFeatureKey, boolean>>
     active_communication: false,
     flow_protection: false,
     reservation_prepayment: false,
+    reservation_online_quota: false,
     nps_surveys: false,
   },
   pro: {
@@ -83,6 +91,7 @@ const PLAN_DEFAULTS: Record<CompanyPlanTier, Record<CompanyFeatureKey, boolean>>
     active_communication: true,
     flow_protection: true,
     reservation_prepayment: false,
+    reservation_online_quota: false,
     nps_surveys: false,
   },
   enterprise: {
@@ -92,6 +101,7 @@ const PLAN_DEFAULTS: Record<CompanyPlanTier, Record<CompanyFeatureKey, boolean>>
     active_communication: true,
     flow_protection: true,
     reservation_prepayment: false,
+    reservation_online_quota: false,
     nps_surveys: false,
   },
 };

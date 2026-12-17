@@ -31,7 +31,7 @@ async function setCompanyNpsEnabled(companyId: string, enabled: boolean) {
   return (data?.[0] ?? null) as CompanyFeatureOverrideRow | null;
 }
 
-export function useCompanyFeatureFlags(companyId?: string) {
+export function useCompanyFeatureFlags(companyId?: string, { enabled = true } = {}) {
   return useQuery({
     queryKey: ['company-feature-flags', companyId],
     queryFn: async () => {
@@ -72,7 +72,7 @@ export function useCompanyFeatureFlags(companyId?: string) {
         features: resolveCompanyFeatures(planTier, overrideMap),
       };
     },
-    enabled: !!companyId,
+    enabled: !!companyId && enabled,
   });
 }
 

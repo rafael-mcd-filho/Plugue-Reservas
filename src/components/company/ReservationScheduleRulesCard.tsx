@@ -126,6 +126,7 @@ const DURATION_OPTIONS = [
 interface SlotFormValue {
   time: string;
   is_full: boolean;
+  online_quota_percent: string;
   allow_section_selection: boolean;
   sections: Array<{ section_id: string; capacity_guests: string }>;
   duration_minutes: string;
@@ -175,6 +176,7 @@ function createSlotFormValue(time: string): SlotFormValue {
   return {
     time,
     is_full: false,
+    online_quota_percent: '',
     allow_section_selection: false,
     sections: [],
     duration_minutes: '',
@@ -400,6 +402,7 @@ function getSlotsFromBlock(block: ReservationScheduleRuleBlock, rule: Reservatio
   return sortReservationScheduleSlotSettings((block.reservation_schedule_rule_slots ?? []).map((slot) => ({
     time: slot.time,
     is_full: slot.is_full === true,
+    online_quota_percent: formatOptionalNumberInput(slot.online_quota_percent),
     allow_section_selection: slot.allow_section_selection === true,
     sections: (slot.reservation_schedule_rule_slot_sections ?? []).filter((section) => section.enabled).map((section) => ({ section_id: section.section_id, capacity_guests: formatOptionalNumberInput(section.capacity_guests) })),
     duration_minutes: formatOptionalNumberInput(slot.duration_minutes),
@@ -429,6 +432,7 @@ function getInitialBlocks(rule: ReservationScheduleRule): BlockFormValue[] {
     slots: sortReservationScheduleSlotSettings((rule.reservation_schedule_rule_slots ?? []).map((slot) => ({
       time: slot.time,
       is_full: slot.is_full === true,
+      online_quota_percent: formatOptionalNumberInput(slot.online_quota_percent),
       allow_section_selection: slot.allow_section_selection === true,
       sections: (slot.reservation_schedule_rule_slot_sections ?? []).filter((section) => section.enabled).map((section) => ({ section_id: section.section_id, capacity_guests: formatOptionalNumberInput(section.capacity_guests) })),
       duration_minutes: formatOptionalNumberInput(slot.duration_minutes),
@@ -510,7 +514,11 @@ function toNumberOrNull(value: string) {
   return value ? Number(value) : null;
 }
 
-function buildRuleDraft(form: FormState, companyId: string, ruleId?: string) {
+function getQuotaCapacity(slot: SlotFormValue, mode: ReservationAvailabilityMode, globalCapacity: number) {
+  return toNumberOrNull(slot.max_guests_per_slot) ?? (mode === 'tables' ? globalCapacity : 0);
+}
+
+function buildRuleDraft(form: FormState, companyId: string, onlineQuotaEnabled: boolean, ruleId?: string) {
   return {
     id: ruleId,
     company_id: companyId,
@@ -523,12 +531,14 @@ function buildRuleDraft(form: FormState, companyId: string, ruleId?: string) {
     priority: Number(form.priority),
     publish_at: fromDateInputValue(form.publish_at),
     blocks: form.blocks.map((block) => ({
+      id: ruleId ? block.id : undefined,
       name: block.name,
       weekdays: form.scope === 'date_specific' ? null : block.weekdays,
       availability_mode: block.availability_mode,
       slots: block.slots.map((slot) => ({
         time: slot.time,
         is_full: slot.is_full,
+        ...(onlineQuotaEnabled ? { online_quota_percent: toNumberOrNull(slot.online_quota_percent) } : {}),
         allow_section_selection: slot.allow_section_selection,
         sections: slot.allow_section_selection ? slot.sections.map((section, index) => ({
           section_id: section.section_id,
@@ -545,7 +555,7 @@ function buildRuleDraft(form: FormState, companyId: string, ruleId?: string) {
   };
 }
 
-function validateForm(form: FormState) {
+function validateForm(form: FormState, onlineQuotaEnabled: boolean, globalCapacity: number) {
   if (!form.name.trim()) return 'Informe o nome da regra.';
   if (form.scope !== 'weekly' && !form.start_date) return 'Informe a data inicial.';
   if (form.scope === 'date_range' && !form.end_date) return 'Informe a data final.';
@@ -604,6 +614,18 @@ function validateForm(form: FormState) {
     if (block.availability_mode === 'capacity' && block.slots.some((slot) => !slot.max_guests_per_slot)) {
       return `Informe a capacidade total de todos os horários em "${block.name}".`;
     }
+    if (onlineQuotaEnabled) {
+      for (const slot of block.slots) {
+        if (!slot.online_quota_percent) continue;
+        const percent = Number(slot.online_quota_percent);
+        if (!Number.isInteger(percent) || percent < 1 || percent > 100) {
+          return `Informe um percentual inteiro entre 1 e 100 para a cota online às ${slot.time}.`;
+        }
+        if (getQuotaCapacity(slot, block.availability_mode, globalCapacity) <= 0) {
+          return `Defina a capacidade total para configurar a cota online às ${slot.time}.`;
+        }
+      }
+    }
     for (const slot of block.slots.filter((entry) => entry.allow_section_selection)) {
       if (!slot.sections.length) return `Selecione pelo menos um ambiente para ${slot.time}.`;
       if (slot.sections.some((section) => section.capacity_guests
@@ -622,12 +644,14 @@ function validateForm(form: FormState) {
 
 interface RuleDialogProps {
   companyId: string;
+  onlineQuotaEnabled: boolean;
+  globalCapacity: number;
   rule?: ReservationScheduleRule;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-function RuleDialog({ companyId, rule, open, onOpenChange }: RuleDialogProps) {
+function RuleDialog({ companyId, onlineQuotaEnabled, globalCapacity, rule, open, onOpenChange }: RuleDialogProps) {
   const [form, setForm] = useState<FormState>(() => getInitialForm(rule));
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -638,6 +662,9 @@ function RuleDialog({ companyId, rule, open, onOpenChange }: RuleDialogProps) {
   const activeBlockIndex = activeBlock
     ? form.blocks.findIndex((block) => block.clientId === activeBlock.clientId)
     : -1;
+  const slotColumns = onlineQuotaEnabled
+    ? 'xl:grid-cols-[5rem_repeat(4,minmax(0,1fr))_6rem_5rem_4rem_3rem]'
+    : 'sm:grid-cols-[5rem_repeat(4,minmax(0,1fr))_5rem_4rem_3rem]';
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -760,6 +787,7 @@ function RuleDialog({ companyId, rule, open, onOpenChange }: RuleDialogProps) {
           : {
               ...slot,
               is_full: source.is_full,
+              ...(onlineQuotaEnabled ? { online_quota_percent: source.online_quota_percent } : {}),
               allow_section_selection: source.allow_section_selection,
               sections: source.sections.map((section) => ({ ...section })),
               duration_minutes: source.duration_minutes,
@@ -772,14 +800,14 @@ function RuleDialog({ companyId, rule, open, onOpenChange }: RuleDialogProps) {
   }
 
   async function handleSubmit() {
-    const error = validateForm(form);
+    const error = validateForm(form, onlineQuotaEnabled, globalCapacity);
     if (error) {
       setValidationError(error);
       return;
     }
 
     try {
-      await saveMutation.mutateAsync(buildRuleDraft(form, companyId, rule?.id));
+      await saveMutation.mutateAsync(buildRuleDraft(form, companyId, onlineQuotaEnabled, rule?.id));
       resetAndClose();
     } catch {
       // The mutation already exposes the server message in a toast.
@@ -1078,6 +1106,11 @@ function RuleDialog({ companyId, rule, open, onOpenChange }: RuleDialogProps) {
                     <p className="mt-1 text-xs text-muted-foreground">
                       Marque como lotado para manter o horário visível e impedir novas reservas pela página pública.
                     </p>
+                    {onlineQuotaEnabled && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        A cota vale durante toda a permanência e pode fechar horários vizinhos no site. Deixe em branco para dispensar a cota neste horário.
+                      </p>
+                    )}
                   </div>
 
                   <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
@@ -1106,12 +1139,17 @@ function RuleDialog({ companyId, rule, open, onOpenChange }: RuleDialogProps) {
                     </p>
                   ) : (
                     <div className="space-y-2">
-                      <div className="hidden gap-2 px-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground sm:grid sm:grid-cols-[5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_5rem_4rem_3rem]">
+                      <div className={cn(
+                        'hidden gap-2 px-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground',
+                        onlineQuotaEnabled ? 'xl:grid' : 'sm:grid',
+                        slotColumns,
+                      )}>
                         <span>Horário</span>
                         <span>Duração</span>
                         <span>Máx. pessoas por reserva</span>
                         <span>Máx. reservas</span>
                         <span>Capacidade total</span>
+                        {onlineQuotaEnabled && <span>Cota online (%)</span>}
                         <span className="text-center">Escolher ambiente</span>
                         <span className="text-center">Lotado</span>
                         <span>Ações</span>
@@ -1120,7 +1158,8 @@ function RuleDialog({ companyId, rule, open, onOpenChange }: RuleDialogProps) {
                         <div
                           key={slot.time}
                           className={cn(
-                            'grid gap-2 border-t border-[rgba(0,0,0,0.08)] py-2 sm:grid-cols-[5rem_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_5rem_4rem_3rem] sm:items-center',
+                            'grid gap-2 border-t border-[rgba(0,0,0,0.08)] py-2 sm:items-center',
+                            slotColumns,
                             slot.is_full && 'bg-muted/20',
                           )}
                         >
@@ -1180,13 +1219,33 @@ function RuleDialog({ companyId, rule, open, onOpenChange }: RuleDialogProps) {
                             className={FIELD_CLASS}
                             aria-label={`Capacidade total às ${slot.time}`}
                           />
+                          {onlineQuotaEnabled && (
+                            <label className="grid gap-1 text-xs text-muted-foreground">
+                              <span className="xl:sr-only">Cota online (%)</span>
+                              <Input
+                                type="number"
+                                min={1}
+                                max={100}
+                                value={slot.online_quota_percent}
+                                onChange={(event) => updateSlot(activeBlock, slot.time, 'online_quota_percent', event.target.value)}
+                                placeholder="Sem cota"
+                                className={FIELD_CLASS}
+                                aria-label={`Cota online (%) às ${slot.time}`}
+                              />
+                              {slot.online_quota_percent && getQuotaCapacity(slot, activeBlock.availability_mode, globalCapacity) > 0 && (
+                                <span className="px-1 tabular-nums">
+                                  {Math.floor(getQuotaCapacity(slot, activeBlock.availability_mode, globalCapacity) * Number(slot.online_quota_percent) / 100)} lugares
+                                </span>
+                              )}
+                            </label>
+                          )}
                           <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm sm:justify-center">
                             <Switch
                               checked={slot.allow_section_selection}
                               onCheckedChange={(checked) => updateSlot(activeBlock, slot.time, 'allow_section_selection', checked)}
                               aria-label={`Permitir escolher ambiente às ${slot.time}`}
                             />
-                            <span className="sm:sr-only">Cliente escolhe o ambiente</span>
+                            <span className={onlineQuotaEnabled ? 'xl:sr-only' : 'sm:sr-only'}>Cliente escolhe o ambiente</span>
                           </label>
                           <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm sm:justify-center">
                             <Checkbox
@@ -1194,7 +1253,7 @@ function RuleDialog({ companyId, rule, open, onOpenChange }: RuleDialogProps) {
                               onCheckedChange={(checked) => updateSlot(activeBlock, slot.time, 'is_full', checked === true)}
                               aria-label={`Marcar horário ${slot.time} como lotado`}
                             />
-                            <span className="sm:sr-only">Lotado</span>
+                            <span className={onlineQuotaEnabled ? 'xl:sr-only' : 'sm:sr-only'}>Lotado</span>
                           </label>
                           <button
                             type="button"
@@ -1646,7 +1705,11 @@ function ArchivedRulesSection({ companyId, usage, onRestore, onDelete, pendingId
   );
 }
 
-export function ReservationScheduleRulesCard({ companyId }: { companyId: string }) {
+export function ReservationScheduleRulesCard({
+  companyId,
+  onlineQuotaEnabled = false,
+  globalCapacity = 0,
+}: { companyId: string; onlineQuotaEnabled?: boolean; globalCapacity?: number }) {
   const { data: rules = [], isLoading } = useReservationScheduleRules(companyId);
   const { data: ruleUsage } = useReservationScheduleRuleUsage(companyId);
   const saveMutation = useSaveReservationScheduleRule();
@@ -1676,11 +1739,11 @@ export function ReservationScheduleRulesCard({ companyId }: { companyId: string 
     duplicateForm.enabled = false;
     duplicateForm.publish_at = '';
 
-    const error = validateForm(duplicateForm);
+    const error = validateForm(duplicateForm, onlineQuotaEnabled, globalCapacity);
     if (error) return;
 
     try {
-      await saveMutation.mutateAsync(buildRuleDraft(duplicateForm, companyId));
+      await saveMutation.mutateAsync(buildRuleDraft(duplicateForm, companyId, onlineQuotaEnabled));
     } catch {
       // The mutation already exposes the server message in a toast.
     }
@@ -1742,12 +1805,15 @@ export function ReservationScheduleRulesCard({ companyId }: { companyId: string 
         </CardContent>
       </Card>
 
-      <RuleDialog companyId={companyId} open={createOpen} onOpenChange={setCreateOpen} />
+      <RuleDialog companyId={companyId} onlineQuotaEnabled={onlineQuotaEnabled} globalCapacity={globalCapacity}
+        open={createOpen} onOpenChange={setCreateOpen} />
 
       {editingRule && (
         <RuleDialog
           key={editingRule.id}
           companyId={companyId}
+          onlineQuotaEnabled={onlineQuotaEnabled}
+          globalCapacity={globalCapacity}
           rule={editingRule}
           open={!!editingRule}
           onOpenChange={(nextOpen) => {

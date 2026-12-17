@@ -570,6 +570,7 @@ export type Database = {
           max_guests_per_slot: number | null
           max_party_size_per_reservation: number | null
           max_reservations_per_slot: number | null
+          online_quota_percent: number | null
           rule_id: string
           sort_order: number
           time: string
@@ -583,6 +584,7 @@ export type Database = {
           max_guests_per_slot?: number | null
           max_party_size_per_reservation?: number | null
           max_reservations_per_slot?: number | null
+          online_quota_percent?: number | null
           rule_id: string
           sort_order?: number
           time: string
@@ -596,6 +598,7 @@ export type Database = {
           max_guests_per_slot?: number | null
           max_party_size_per_reservation?: number | null
           max_reservations_per_slot?: number | null
+          online_quota_percent?: number | null
           rule_id?: string
           sort_order?: number
           time?: string
@@ -1312,6 +1315,10 @@ export type Database = {
           total_tables: number
           unavailable_reason: string | null
         }[]
+      }
+      get_panel_reservation_online_quota_remaining: {
+        Args: { _company_id: string; _date: string; _time: string; _reservation_id?: string }
+        Returns: number | null
       }
       get_reservation_count_by_slot: {
         Args: { _company_id: string; _date: string; _time: string }

@@ -1432,7 +1432,7 @@ export default function OperatorTodayReservations() {
           <div className={cn('h-full rounded-full', getSlotFillClassName(slot))} style={{ width: fillWidth }} />
         </div>
 
-        {(slot.unassignedReservationCount > 0 || slot.health !== 'available') && (
+        {(slot.unassignedReservationCount > 0 || slot.health !== 'available' || slot.unavailableReason === 'online_quota') && (
           <div className="flex flex-wrap items-center gap-1">
             {slot.unassignedReservationCount > 0 && (
               <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
@@ -1442,6 +1442,11 @@ export default function OperatorTodayReservations() {
             {slot.health !== 'available' && (
               <span className={cn('rounded border px-1.5 py-0.5 text-[10px] font-semibold', getSlotHealthClassName(slot))}>
                 {getSlotHealthLabel(slot)}
+              </span>
+            )}
+            {slot.unavailableReason === 'online_quota' && (
+              <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                Cota online atingida
               </span>
             )}
           </div>

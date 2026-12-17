@@ -12,6 +12,8 @@ import {
   toMoney,
 } from "../_shared/reservation-payments.ts";
 
+const onlineQuotaMessage = "Este horário está lotado. Escolha outro horário.";
+
 function addMinutes(date: Date, minutes: number) {
   return new Date(date.getTime() + minutes * 60 * 1000);
 }
@@ -42,6 +44,7 @@ async function createConfirmedReservation(
     },
     _status: "confirmed",
   });
+  if (error?.code === "PRQ01") return jsonResponse({ error: onlineQuotaMessage }, 409);
   if (error) throw new Error(error.message);
 
   const created = Array.isArray(data) ? data[0] : data;
@@ -160,6 +163,7 @@ Deno.serve(async (req) => {
         _party_size: Number(reservation.party_size || 1),
       });
       if (offeredError) throw new Error(offeredError.message);
+      if (offered?.online_quota_reached === true) return jsonResponse({ error: onlineQuotaMessage }, 409);
       availableOption = offered?.enabled === true && offered.rule_id === currentRule.id
         && Array.isArray(offered.options) ? offered.options.find((candidate: any) =>
           candidate.id === selectedSectionId && candidate.section_id === selectedSectionId && candidate.available === true) : undefined;
@@ -288,6 +292,7 @@ Deno.serve(async (req) => {
         _status: "pending_payment",
       });
 
+    if (reservationError?.code === "PRQ01") return jsonResponse({ error: onlineQuotaMessage }, 409);
     if (reservationError) throw new Error(reservationError.message);
     const createdReservation = Array.isArray(insertedReservation)
       ? insertedReservation[0]
