@@ -37,16 +37,16 @@ export interface NpsSummary {
   avg_return: number | null;
 }
 
-export interface NpsCohortPage {
-  rows: NpsCohortRow[];
+export interface NpsCohortPage<T extends { id: string } = NpsCohortRow> {
+  rows: T[];
   total: number | null;
 }
 
 /** A complete ordered cohort; failed or truncated pages never resolve as a complete read. */
-export async function loadCompleteNpsCohort(
-  fetchPage: (offset: number, size: number) => Promise<NpsCohortPage>,
-): Promise<NpsCohortRow[]> {
-  const rows: NpsCohortRow[] = [];
+export async function loadCompleteNpsCohort<T extends { id: string } = NpsCohortRow>(
+  fetchPage: (offset: number, size: number) => Promise<NpsCohortPage<T>>,
+): Promise<T[]> {
+  const rows: T[] = [];
   const ids = new Set<string>();
   let total: number | null = null;
   do {

@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Download,
   Loader2,
   MessageCircle,
   MessageSquareQuote,
@@ -60,6 +61,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -118,6 +120,15 @@ interface ReviewRecord extends Omit<SubmittedReview, 'submitted_at'> {
 
 type RecordFilter = 'submitted' | NpsCategory | 'pending' | 'expired' | 'all';
 type CommentFilter = 'all' | NpsCategory;
+type RecordRatingField = RatingField | 'recommend_score';
+
+interface ContactReview extends Omit<ReviewRecord, 'reservations'> {
+  reservations: (NonNullable<ReviewRecord['reservations']> & {
+    guest_email?: string | null;
+    guest_phone_e164?: string | null;
+    guest_phone_country?: string | null;
+  }) | null;
+}
 
 // ── aparência ────────────────────────────────────────────────────────────────
 
@@ -165,6 +176,15 @@ const RATING_FIELDS: { field: RatingField; label: string }[] = [
   { field: 'service_rating', label: 'Atendimento' },
   { field: 'ambiance_rating', label: 'Ambiente' },
 ];
+
+const RECORD_RATING_FIELDS: { field: RecordRatingField; label: string; max: number; min: number }[] = [
+  { field: 'recommend_score', label: 'Recomendação', max: 10, min: 0 },
+  ...RATING_FIELDS.map(field => ({ ...field, max: 5, min: 1 })),
+];
+
+const EMPTY_RECORD_RATINGS: Record<RecordRatingField, string> = {
+  recommend_score: 'all', food_rating: 'all', service_rating: 'all', ambiance_rating: 'all',
+};
 
 // Cor por quantidade de estrelas: verde para as boas, vermelho para as ruins.
 const STAR_BAR: Record<number, string> = {
@@ -872,8 +892,9 @@ function RecordRow({ record, timeZone }: { record: ReviewRecord; timeZone: strin
   );
 }
 
-function RecordsTab({ companyId, summary, timestampRange, timeZone, filter, onFilterChange }: {
+function RecordsTab({ companyId, slug, summary, timestampRange, timeZone, filter, onFilterChange }: {
   companyId: string;
+  slug?: string;
   summary: NpsSummary;
   timestampRange: ReportTimestampRange;
   timeZone: string;
@@ -881,74 +902,122 @@ function RecordsTab({ companyId, summary, timestampRange, timeZone, filter, onFi
   onFilterChange: (filter: RecordFilter) => void;
 }) {
   const [searchInput, setSearchInput] = useState('');
-  const [ratingFilters, setRatingFilters] = useState<Record<RatingField, string>>({
-    food_rating: 'all',
-    service_rating: 'all',
-    ambiance_rating: 'all',
-  });
+  const [ratingFilters, setRatingFilters] = useState(EMPTY_RECORD_RATINGS);
   const search = useDebouncedValue(searchInput.trim());
   const submittedFilter = isSubmittedFilter(filter);
   const activeRatingFilters = submittedFilter
-    ? RATING_FIELDS.filter(({ field }) => ratingFilters[field] !== 'all')
+    ? RECORD_RATING_FIELDS.filter(({ field }) => ratingFilters[field] !== 'all')
     : [];
   const ratingKey = activeRatingFilters.map(({ field }) => `${field}:${ratingFilters[field]}`).join('|');
+
+  async function fetchRecordsPage(offset: number, size: number, nowIso: string, { exportContacts = false, allHistory = false } = {}) {
+    const contactFields = exportContacts ? ', guest_email, guest_phone_e164, guest_phone_country' : '';
+    const reservationEmbed = `reservations!reservation_id${search ? '!inner' : ''}(guest_name, guest_phone, date${contactFields})`;
+
+    let query = (supabase as any)
+      .from('reservation_reviews')
+      .select(
+        `id, status, submitted_at, invited_at, expires_at, nps_category,
+        ambiance_rating, food_rating, service_rating, recommend_score, comment,
+        ${reservationEmbed}`,
+        { count: 'exact' },
+      )
+      .eq('company_id', companyId);
+
+    if (!allHistory) {
+      query = query.gte('invited_at', timestampRange.from).lt('invited_at', timestampRange.toExclusive);
+    }
+
+    if (filter === 'submitted') {
+      query = query.eq('status', 'submitted');
+    } else if (filter === 'promoter' || filter === 'passive' || filter === 'detractor') {
+      query = query.eq('status', 'submitted').eq('nps_category', filter);
+    } else if (filter === 'pending') {
+      query = query.eq('status', 'pending').gte('expires_at', nowIso);
+    } else if (filter === 'expired') {
+      // O banco só grava "expired" quando alguém tenta responder depois do
+      // prazo; pendentes vencidos também contam como expirados.
+      query = query.or(`status.eq.expired,and(status.eq.pending,expires_at.lt."${nowIso}")`);
+    }
+
+    if (search) {
+      query = query.ilike('reservations.guest_name', `%${escapeLikePattern(search)}%`);
+    }
+
+    activeRatingFilters.forEach(({ field }) => {
+      query = query.eq(field, Number(ratingFilters[field]));
+    });
+
+    query = submittedFilter
+      ? query.order('submitted_at', { ascending: false, nullsFirst: false })
+      : query.order('invited_at', { ascending: false });
+
+    const { data, error, count } = await query
+      .order('id', { ascending: false })
+      .range(offset, offset + size - 1);
+    if (error) throw error;
+    return { rows: (data ?? []) as ContactReview[], total: count as number | null };
+  }
 
   const recordsQuery = useInfiniteQuery({
     queryKey: ['nps-records', companyId, timestampRange.from, timestampRange.toExclusive, filter, search, ratingKey],
     initialPageParam: 0,
     queryFn: async ({ pageParam }) => {
-      const nowIso = new Date().toISOString();
-      const reservationEmbed = search
-        ? 'reservations!reservation_id!inner(guest_name, guest_phone, date)'
-        : 'reservations!reservation_id(guest_name, guest_phone, date)';
-
-      let query = (supabase as any)
-        .from('reservation_reviews')
-        .select(
-          `id, status, submitted_at, invited_at, expires_at, nps_category,
-          ambiance_rating, food_rating, service_rating, recommend_score, comment,
-          ${reservationEmbed}`,
-          { count: 'exact' },
-        )
-        .eq('company_id', companyId)
-        .gte('invited_at', timestampRange.from)
-        .lt('invited_at', timestampRange.toExclusive);
-
-      if (filter === 'submitted') {
-        query = query.eq('status', 'submitted');
-      } else if (filter === 'promoter' || filter === 'passive' || filter === 'detractor') {
-        query = query.eq('status', 'submitted').eq('nps_category', filter);
-      } else if (filter === 'pending') {
-        query = query.eq('status', 'pending').gte('expires_at', nowIso);
-      } else if (filter === 'expired') {
-        // O banco só grava "expired" quando alguém tenta responder depois do
-        // prazo; pendentes vencidos também contam como expirados.
-        query = query.or(`status.eq.expired,and(status.eq.pending,expires_at.lt."${nowIso}")`);
-      }
-
-      if (search) {
-        query = query.ilike('reservations.guest_name', `%${escapeLikePattern(search)}%`);
-      }
-
-      activeRatingFilters.forEach(({ field }) => {
-        query = query.eq(field, Number(ratingFilters[field]));
-      });
-
-      query = submittedFilter
-        ? query.order('submitted_at', { ascending: false, nullsFirst: false })
-        : query.order('invited_at', { ascending: false });
-
-      const start = pageParam * RECORDS_PAGE_SIZE;
-      const { data, error, count } = await query
-        .order('id', { ascending: false })
-        .range(start, start + RECORDS_PAGE_SIZE - 1);
-      if (error) throw error;
-      return { rows: (data ?? []) as ReviewRecord[], total: (count ?? 0) as number };
+      const page = await fetchRecordsPage(pageParam * RECORDS_PAGE_SIZE, RECORDS_PAGE_SIZE, new Date().toISOString());
+      return { ...page, total: page.total ?? 0 };
     },
     getNextPageParam: (lastPage, pages) => {
       const loaded = pages.reduce((acc, page) => acc + page.rows.length, 0);
       return lastPage.rows.length > 0 && loaded < lastPage.total ? pages.length : undefined;
     },
+  });
+
+  const exportMutation = useMutation({
+    mutationFn: async (allHistory: boolean) => {
+      const now = new Date();
+      const reviews = await loadCompleteNpsCohort((offset, size) =>
+        fetchRecordsPage(offset, size, now.toISOString(), { exportContacts: true, allHistory }));
+      const contacts = new Set<string>();
+      const rows = [];
+      for (const review of reviews) {
+        const reservation = review.reservations;
+        if (!reservation) continue;
+        const rawPhone = reservation.guest_phone_e164 || reservation.guest_phone;
+        const phone = toStoredWhatsAppNumber(rawPhone, reservation.guest_phone_country ?? 'BR') || rawPhone?.replace(/\D/g, '') || '';
+        const email = reservation.guest_email?.trim() ?? '';
+        if (!phone && !email) continue;
+        const key = phone ? `phone:${phone}` : `email:${email.toLowerCase()}`;
+        if (contacts.has(key)) continue;
+        contacts.add(key);
+        const status = getEffectiveReviewStatus(review.status, review.expires_at, now);
+        rows.push([
+          reservation.guest_name, phone, email, { submitted: 'Respondida', pending: 'Aguardando', expired: 'Expirada' }[status],
+          review.recommend_score, review.food_rating,
+          review.service_rating, review.ambiance_rating, formatVisitDate(reservation.date),
+          review.submitted_at ? formatVisitDate(getReportDateOnlyInTimeZone(review.submitted_at, timeZone)) : null,
+        ]);
+      }
+      if (!rows.length) return 0;
+      const { downloadSpreadsheet } = await import('@/lib/export-utils');
+      await downloadSpreadsheet({
+        filename: `contatos-avaliacoes-${slug ?? 'unidade'}-${allHistory ? 'historico' : 'periodo'}-${getReportDateOnlyInTimeZone(now, timeZone)}.xlsx`,
+        sheetName: 'Contatos',
+        columns: [
+          { header: 'Nome', width: 32 }, { header: 'Telefone / WhatsApp', width: 24 },
+          { header: 'E-mail', width: 38 }, { header: 'Situação', width: 16 }, { header: 'Recomendação', width: 17 },
+          { header: 'Comida', width: 12 }, { header: 'Atendimento', width: 16 },
+          { header: 'Ambiente', width: 12 }, { header: 'Data da visita', width: 16 },
+          { header: 'Data da resposta', width: 18 },
+        ],
+        rows,
+      });
+      return rows.length;
+    },
+    onSuccess: (count) => {
+      if (count) toast.success(`${formatInteger(count)} ${count === 1 ? 'contato exportado' : 'contatos exportados'}.`);
+      else toast.info('Nenhum contato encontrado com os filtros selecionados.');
+    },
+    onError: () => toast.error('Não foi possível exportar os contatos. Tente novamente.'),
   });
 
   const records = recordsQuery.data?.pages.flatMap((page) => page.rows) ?? [];
@@ -969,7 +1038,7 @@ function RecordsTab({ companyId, summary, timestampRange, timeZone, filter, onFi
     ],
   ];
 
-  const clearRatings = () => setRatingFilters({ food_rating: 'all', service_rating: 'all', ambiance_rating: 'all' });
+  const clearRatings = () => setRatingFilters(EMPTY_RECORD_RATINGS);
   const hasFilters = !!search || activeRatingFilters.length > 0;
 
   return (
@@ -1016,7 +1085,7 @@ function RecordsTab({ companyId, summary, timestampRange, timeZone, filter, onFi
 
           {submittedFilter && (
             <div className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1 scrollbar-none lg:mx-0 lg:flex-wrap lg:overflow-visible lg:px-0 lg:pb-0">
-              {RATING_FIELDS.map(({ field, label }) => (
+              {RECORD_RATING_FIELDS.map(({ field, label, max, min }) => (
                 <Select
                   key={field}
                   value={ratingFilters[field]}
@@ -1032,9 +1101,9 @@ function RecordsTab({ companyId, summary, timestampRange, timeZone, filter, onFi
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">Todas</SelectItem>
-                    {[5, 4, 3, 2, 1].map((stars) => (
-                      <SelectItem key={stars} value={String(stars)}>
-                        {stars} {stars === 1 ? 'estrela' : 'estrelas'}
+                    {Array.from({ length: max - min + 1 }, (_, index) => max - index).map((score) => (
+                      <SelectItem key={score} value={String(score)}>
+                        {field === 'recommend_score' ? `Nota ${score}` : `${score} ${score === 1 ? 'estrela' : 'estrelas'}`}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1049,12 +1118,27 @@ function RecordsTab({ companyId, summary, timestampRange, timeZone, filter, onFi
           )}
         </div>
 
-        {recordsQuery.data && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground" aria-live="polite">
-            {formatInteger(total)} {total === 1 ? 'registro' : 'registros'}
-            {hasFilters ? ' com os filtros aplicados' : ''}
+            {recordsQuery.data && (
+              <>{formatInteger(total)} {total === 1 ? 'registro' : 'registros'}{hasFilters ? ' com os filtros aplicados' : ''}</>
+            )}
           </p>
-        )}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="outline" size="sm" className="ml-auto h-9" disabled={exportMutation.isPending || search !== searchInput.trim()}>
+                {exportMutation.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+                {exportMutation.isPending ? 'Exportando…' : 'Exportar contatos'}
+                <ChevronDown className="ml-2 h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuLabel>Exportar com os filtros aplicados</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => exportMutation.mutate(false)}>Período selecionado (.xlsx)</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => exportMutation.mutate(true)}>Todo o histórico (.xlsx)</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </CardHeader>
 
       <CardContent className="pt-0">
@@ -1375,15 +1459,16 @@ export default function CompanyNpsReports() {
             <Button variant="outline" size="sm" onClick={() => summaryQuery.refetch()}>Tentar novamente</Button>
           </AlertDescription>
         </Alert>
-      ) : !summary || summary.total_invited === 0 ? (
+      ) : !summary || (summary.total_invited === 0 && activeTab !== 'registros') ? (
         <div className="flex flex-col items-center justify-center py-20 text-center">
           <div className="mb-4 rounded-full bg-muted/50 p-5">
             <MessageSquareQuote className="h-10 w-10 text-muted-foreground" />
           </div>
-          <h3 className="text-lg font-semibold">Nenhuma avaliação ainda</h3>
+          <h3 className="text-lg font-semibold">Nenhuma avaliação no período</h3>
           <p className="mt-1 max-w-xs text-sm text-muted-foreground">
-            As avaliações aparecerão aqui depois que os clientes responderem ao link enviado pós-visita.
+            Consulte outro período ou acesse os registros para exportar o histórico de contatos.
           </p>
+          {summary && <Button type="button" variant="outline" className="mt-4" onClick={() => setActiveTab('registros')}>Consultar registros</Button>}
         </div>
       ) : (
         <>
@@ -1522,6 +1607,7 @@ export default function CompanyNpsReports() {
             <TabsContent value="registros" className="mt-4">
               <RecordsTab
                 companyId={companyId}
+                slug={slug}
                 summary={summary}
                 timestampRange={timestampRange}
                 timeZone={timeZone}

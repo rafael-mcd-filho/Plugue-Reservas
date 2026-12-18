@@ -8,6 +8,8 @@ const mock = vi.hoisted(() => ({
   from: vi.fn(),
   rpc: vi.fn(),
   analysisRows: null as unknown[] | null,
+  exportRows: null as unknown[] | null,
+  downloadSpreadsheet: vi.fn(),
   failOffset: null as number | null,
   calls: [] as { table: string; method: string; args: unknown[] }[],
 }));
@@ -15,6 +17,8 @@ const mock = vi.hoisted(() => ({
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: { from: mock.from, rpc: mock.rpc },
 }));
+
+vi.mock('@/lib/export-utils', () => ({ downloadSpreadsheet: mock.downloadSpreadsheet }));
 
 vi.mock('@/contexts/CompanySlugContext', () => ({
   useMaybeCompanySlug: () => ({ companyId: 'company-1', slug: 'casa', companyName: 'Casa', companyTimeZone: 'America/Fortaleza', companyTimeZoneResolved: true }),
@@ -104,10 +108,16 @@ function createBuilder(table: string) {
       ...Array.from({ length: 470 }, (_, index) => ({ ...pendingRecord, id: 'pending-' + index, return_score: null })),
       ...Array.from({ length: 3 }, (_, index) => ({ ...pendingRecord, id: 'expired-' + index, status: 'expired', return_score: null })),
     ];
+    const exportRows = columns.includes('guest_email') ? mock.exportRows : null;
     const rows = isPrevious ? [] : analysis ? mock.analysisRows ?? cohort
+      : exportRows ? exportRows.filter(row => {
+        const review = row as Record<string, unknown>;
+        return ['status', 'recommend_score', 'nps_category', 'food_rating', 'service_rating', 'ambiance_rating']
+          .every(field => filters[field] === undefined || filters[field] === review[field]);
+      })
       : filters.status === 'pending' ? [pendingRecord]
       : filters.nps_category ? answered.filter(row => row.nps_category === filters.nps_category)
-      : answered;
+      : answered.filter(row => filters.recommend_score === undefined || row.recommend_score === filters.recommend_score);
     const result = analysis && !isPrevious && mock.failOffset !== null && offset >= mock.failOffset
       ? { data: null, error: { message: 'Página indisponível' }, count: null }
       : { data: rows.slice(offset, end + 1), error: null, count: rows.length };
@@ -132,10 +142,12 @@ describe('CompanyNpsReports', () => {
     vi.clearAllMocks();
     mock.calls.length = 0;
     mock.analysisRows = null;
+    mock.exportRows = null;
     mock.failOffset = null;
     mock.from.mockImplementation((table: string) => createBuilder(table));
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-09-26T12:00:00Z'));
+    Element.prototype.scrollIntoView ??= vi.fn();
 
   });
 
@@ -224,5 +236,30 @@ describe('CompanyNpsReports', () => {
     expect(mock.calls).toContainEqual({ table: 'reservation_reviews', method: 'eq', args: ['nps_category', 'detractor'] });
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Resumo' }), { button: 0 });
     expect(await screen.findByRole('region', { name: 'Leituras do período' })).toBeInTheDocument();
+  });
+
+  it('exports the selected exact recommendation score across all history pages, deduplicating contacts', async () => {
+    mock.exportRows = [
+      ...Array.from({ length: 500 }, (_, index) => ({ ...submittedReviews[1], status: 'submitted', id: `contact-${index}` })),
+      { ...submittedReviews[1], id: 'contact-last', status: 'submitted', reservations: { guest_name: 'Outro cliente', guest_phone_e164: '+5562991234567', guest_phone: '62991234567', date: '2026-09-20' } },
+      { ...submittedReviews[2], status: 'submitted' },
+    ];
+    renderPage('/?nps_view=registros');
+    const ratingSelect = await screen.findByRole('combobox', { name: 'Filtrar por nota de recomendação' });
+    fireEvent.keyDown(ratingSelect, { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Nota 10' }));
+    await screen.findByText('1 registro com os filtros aplicados');
+    mock.calls.length = 0;
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Exportar contatos' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Todo o histórico (.xlsx)' }));
+    await waitFor(() => expect(mock.downloadSpreadsheet).toHaveBeenCalledTimes(1));
+    const spreadsheet = mock.downloadSpreadsheet.mock.calls[0][0];
+    expect(spreadsheet.rows).toHaveLength(2);
+    expect(spreadsheet.rows.map((row: unknown[]) => row[1])).toEqual(['5584991234567', '5562991234567']);
+    expect(spreadsheet.rows.every((row: unknown[]) => row[4] === 10)).toBe(true);
+    expect(mock.calls).toContainEqual({ table: 'reservation_reviews', method: 'range', args: [500, 999] });
+    expect(mock.calls).toContainEqual({ table: 'reservation_reviews', method: 'eq', args: ['recommend_score', 10] });
+    expect(mock.calls.some(call => call.method === 'gte' && call.args[0] === 'invited_at')).toBe(false);
+    expect(mock.calls.some(call => call.method === 'lt' && call.args[0] === 'invited_at')).toBe(false);
   });
 });
