@@ -215,6 +215,24 @@ describe('CompanySettings — salvamento por página', () => {
     expect(db.upserts).toHaveLength(0);
   });
 
+  it.each([
+    [150, '2h30'],
+    [180, '3 horas'],
+  ] as const)('carrega e salva a duração de %i minutos', async (minutes, label) => {
+    db.rows.companies = { ...COMPANY_ROW, reservation_duration: minutes };
+    renderSection('reservas');
+
+    const duration = await screen.findByRole('combobox', { name: 'Selecionar duração da reserva' });
+    await waitFor(() => expect(duration).toHaveTextContent(label));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(companyUpdates()[0].payload).toMatchObject({
+      reservation_duration: minutes,
+      reservation_slot_interval_minutes: 30,
+    });
+  });
+
   it('mantém a remarcação desativada quando as colunas ainda não estão disponíveis', async () => {
     db.missingSelectColumns = ['public_reservation_changes_enabled', 'public_reservation_change_min_notice_minutes'];
     renderSection('reservas');

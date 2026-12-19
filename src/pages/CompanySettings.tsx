@@ -1755,6 +1755,8 @@ function CompanySettingsSectionPage({ section }: { section: CompanySettingsSecti
                     <SelectItem value="60">1 hora</SelectItem>
                     <SelectItem value="90">1h30</SelectItem>
                     <SelectItem value="120">2 horas</SelectItem>
+                    <SelectItem value="150">2h30</SelectItem>
+                    <SelectItem value="180">3 horas</SelectItem>
                   </SelectContent>
                 </Select>
                 <p className="text-xs leading-snug text-muted-foreground">Ocupa a mesa e os lugares do horário durante esse tempo.</p>
