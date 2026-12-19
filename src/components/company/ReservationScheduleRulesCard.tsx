@@ -119,7 +119,9 @@ const DURATION_OPTIONS = [
   { value: '60', label: '1 hora' },
   { value: '90', label: '1h30' },
   { value: '120', label: '2 horas' },
+  { value: '140', label: '2h20' },
   { value: '150', label: '2h30' },
+  { value: '160', label: '2h40' },
   { value: '180', label: '3 horas' },
 ];
 

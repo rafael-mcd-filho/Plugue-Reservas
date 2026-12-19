@@ -135,6 +135,29 @@ describe('ReservationScheduleRulesCard', () => {
     }));
   });
 
+  it('carrega e salva durações de 2h20 e 2h40 por horário', async () => {
+    const rule = makeSlottedRule();
+    const slots = rule.reservation_schedule_rule_blocks[0].reservation_schedule_rule_slots;
+    slots[0].duration_minutes = 140;
+    slots[1].duration_minutes = 160;
+    hooks.rules = [rule];
+
+    render(<ReservationScheduleRulesCard companyId={COMPANY_ID} />);
+    fireEvent.click(screen.getByLabelText('Editar Noite'));
+    expect(screen.getByRole('combobox', { name: 'Duração do horário 18:00' })).toHaveTextContent('2h20');
+    expect(screen.getByRole('combobox', { name: 'Duração do horário 19:00' })).toHaveTextContent('2h40');
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Salvar regra' })));
+    expect(hooks.save).toHaveBeenCalledWith(expect.objectContaining({
+      blocks: [expect.objectContaining({
+        slots: [
+          expect.objectContaining({ time: '18:00', duration_minutes: 140 }),
+          expect.objectContaining({ time: '19:00', duration_minutes: 160 }),
+        ],
+      })],
+    }));
+  });
+
   it('configura a escolha de ambiente por horário sem depender de pagamento', async () => {
     hooks.rules = [makeSlottedRule()];
     render(<ReservationScheduleRulesCard companyId={COMPANY_ID} />);

@@ -216,7 +216,9 @@ describe('CompanySettings — salvamento por página', () => {
   });
 
   it.each([
+    [140, '2h20'],
     [150, '2h30'],
+    [160, '2h40'],
     [180, '3 horas'],
   ] as const)('carrega e salva a duração de %i minutos', async (minutes, label) => {
     db.rows.companies = { ...COMPANY_ROW, reservation_duration: minutes };
