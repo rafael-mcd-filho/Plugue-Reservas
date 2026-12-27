@@ -8,7 +8,7 @@ export interface PendingHeroMediaUploadRecord {
 
 export const HERO_MEDIA_MAX_IMAGES = 4;
 export const HERO_MEDIA_MAX_IMAGE_SIZE = 5 * 1024 * 1024;
-export const HERO_MEDIA_MAX_VIDEO_SIZE = 15 * 1024 * 1024;
+export const HERO_MEDIA_MAX_VIDEO_SIZE = 4 * 1024 * 1024;
 
 export type HeroMediaValidationResult =
   | { valid: true; type: HeroMediaType }
@@ -25,7 +25,7 @@ export function validateHeroMediaFile(file: File): HeroMediaValidationResult {
 
   if (file.type.startsWith('video/')) {
     if (file.size > HERO_MEDIA_MAX_VIDEO_SIZE) {
-      return { valid: false, error: 'O vídeo de fundo deve ter no máximo 15MB' };
+      return { valid: false, error: 'O vídeo de fundo deve ter no máximo 4MB' };
     }
 
     return { valid: true, type: 'video' };

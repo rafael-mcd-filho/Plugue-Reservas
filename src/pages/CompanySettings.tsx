@@ -2374,7 +2374,7 @@ function CompanySettingsSectionPage({ section }: { section: CompanySettingsSecti
                           </span>
                         )}
                         <InfoTooltip
-                          content="Escolha 1 vídeo ou até 4 imagens — os formatos não podem ser misturados. Imagem: 1920×1080px, até 5MB cada. Vídeo: MP4 ou WebM, 6 a 12 segundos em loop, sem áudio, até 15MB."
+                          content="Escolha 1 vídeo ou até 4 imagens — os formatos não podem ser misturados. Imagem: 1920×1080px, até 5MB cada. Vídeo: MP4 ou WebM, 6 a 12 segundos em loop, sem áudio, até 4MB."
                           ariaLabel="Requisitos da mídia de fundo"
                           interaction="popover"
                         />
