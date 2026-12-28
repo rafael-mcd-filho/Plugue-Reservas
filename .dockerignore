@@ -1,0 +1,17 @@
+node_modules
+dist
+dist-ssr
+.git
+.github
+.vercel
+.agents
+.claude
+.windsurf
+*.local
+.env
+.env.*
+!.env.example
+supabase
+docs
+playwright-*.png
+*.log
